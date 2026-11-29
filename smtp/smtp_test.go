@@ -269,11 +269,11 @@ func TestNewValidates(t *testing.T) {
 			t.Fatalf("accepted %+v", cfg)
 		}
 	}
-	s, err := smtp.New(smtp.Config{Host: "smtp.sendgrid.net", Username: "apikey", Password: "SG.x", From: "Shop <noreply@shop.example>"})
+	s, err := smtp.New(smtp.Config{Host: "smtp.sendgrid.net", Username: "apikey", Password: "SG.x", From: "Shop <support@shop.example>"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := s.From(); f.Name != "Shop" || f.Address != "noreply@shop.example" {
+	if f := s.From(); f.Name != "Shop" || f.Address != "support@shop.example" {
 		t.Fatalf("from %+v", f)
 	}
 }
