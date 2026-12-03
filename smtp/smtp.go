@@ -59,7 +59,9 @@ type Message struct {
 	// From replaces Config.From for this message.
 	From *mail.Address
 	// To is one RFC 5322 mailbox.
-	To      string
+	To string
+	// ReplyTo, when set, is where replies go instead of From.
+	ReplyTo *mail.Address
 	Subject string
 	Text    string
 	HTML    string
@@ -165,6 +167,14 @@ func (s *Sender) Send(ctx context.Context, m Message) error {
 	}
 	if _, err := ParseMailbox(from.Address); err != nil {
 		return fmt.Errorf("smtp: from: %w", err)
+	}
+	if r := m.ReplyTo; r != nil {
+		if strings.ContainsAny(r.Name, "\r\n") {
+			return errors.New("smtp: reply-to contains a line break")
+		}
+		if a, err := ParseMailbox(r.Address); err != nil || a.Address != r.Address {
+			return fmt.Errorf("smtp: reply-to %q must be one address", r.Address)
+		}
 	}
 	to, err := ParseMailbox(m.To)
 	if err != nil {
@@ -365,6 +375,9 @@ func compose(from, to *mail.Address, m Message, now time.Time) ([]byte, error) {
 	}
 	header("From", from.String())
 	header("To", to.String())
+	if m.ReplyTo != nil {
+		header("Reply-To", m.ReplyTo.String())
+	}
 	header("Subject", mime.QEncoding.Encode("utf-8", subject))
 	header("Date", now.Format(time.RFC1123Z))
 	header("Message-ID", id)
