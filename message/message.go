@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"strings"
@@ -35,6 +36,11 @@ type Message struct {
 	Locale string
 	// From replaces the sender's own name and address (email only).
 	From *Address
+	// ReplyTo is where a reply goes instead of From (email only).
+	ReplyTo *Address
+	// Brand names the look a sender renders the message in, such as the
+	// site it was asked from; empty, or one the sender lacks, is its own.
+	Brand string
 	// Sensitive marks a secret: a code, or a sign-in or reset link. A sender
 	// sends it at once and never stores its content.
 	Sensitive bool
@@ -118,8 +124,8 @@ func IsRefused(err error) bool {
 var category = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 
 // Validate checks what every sender needs: a category, a title, an address,
-// single-line headers, an absolute http(s) link and a key on every data
-// field.
+// single-line headers, a reply-to that is one bare address, an absolute
+// http(s) link and a key on every data field.
 func (m Message) Validate() error {
 	if len(m.Category) > 128 || !category.MatchString(m.Category) {
 		return fmt.Errorf("message: category %q: lowercase dotted words", m.Category)
@@ -129,6 +135,12 @@ func (m Message) Validate() error {
 	}
 	if strings.ContainsAny(m.Title, "\r\n") || m.From != nil && strings.ContainsAny(m.From.Name+m.From.Email, "\r\n") {
 		return errors.New("message: title and from must be one line")
+	}
+	if r := m.ReplyTo; r != nil {
+		a, err := mail.ParseAddress(r.Email)
+		if strings.ContainsAny(r.Name, "\r\n") || err != nil || a.Name != "" || a.Address != r.Email {
+			return fmt.Errorf("message: reply-to %q must be one address", r.Email)
+		}
 	}
 	if strings.TrimSpace(m.To.Email) == "" && strings.TrimSpace(m.To.Phone) == "" {
 		return ErrNoAddress

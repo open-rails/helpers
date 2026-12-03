@@ -101,10 +101,13 @@ func code(phone string) message.Message {
 }
 
 // A code is texted once, bound to the site's origin, and Send waits for
-// Twilio's delivery verdict.
+// Twilio's delivery verdict. Reply-To and brand are email's: a text ignores
+// them.
 func TestSendsAndConfirms(t *testing.T) {
 	s, fake := setup(t)
-	if err := s.Send(context.Background(), code("+15550001")); err != nil {
+	m := code("+15550001")
+	m.ReplyTo, m.Brand = &message.Address{Email: "ana@example.com"}, "sister"
+	if err := s.Send(context.Background(), m); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := fake.bodies["+15550001"], "Your Shop code is 123456.\n\n@shop.example #123456"; got != want {

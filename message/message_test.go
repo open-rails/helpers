@@ -14,11 +14,17 @@ func TestValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := map[string]func(*message.Message){
-		"no category":   func(m *message.Message) { m.Category = "" },
-		"bad category":  func(m *message.Message) { m.Category = "Billing Receipt" },
-		"no title":      func(m *message.Message) { m.Title = " " },
-		"two lines":     func(m *message.Message) { m.Title = "a\r\nBcc: x@example.com" },
-		"from header":   func(m *message.Message) { m.From = &message.Address{Name: "a\nb", Email: "a@example.com"} },
+		"no category":  func(m *message.Message) { m.Category = "" },
+		"bad category": func(m *message.Message) { m.Category = "Billing Receipt" },
+		"no title":     func(m *message.Message) { m.Title = " " },
+		"two lines":    func(m *message.Message) { m.Title = "a\r\nBcc: x@example.com" },
+		"from header":  func(m *message.Message) { m.From = &message.Address{Name: "a\nb", Email: "a@example.com"} },
+		"reply header": func(m *message.Message) {
+			m.ReplyTo = &message.Address{Name: "a\r\nBcc: x@example.com", Email: "a@example.com"}
+		},
+		"reply list":    func(m *message.Message) { m.ReplyTo = &message.Address{Email: "a@example.com, b@example.com"} },
+		"reply name":    func(m *message.Message) { m.ReplyTo = &message.Address{Email: "Ana <a@example.com>"} },
+		"reply none":    func(m *message.Message) { m.ReplyTo = &message.Address{Name: "Ana"} },
 		"no address":    func(m *message.Message) { m.To = message.Recipient{UserID: "u1"} },
 		"relative link": func(m *message.Message) { m.Link = &message.Link{URL: "/reset"} },
 		"script link":   func(m *message.Message) { m.Link = &message.Link{URL: "javascript:alert(1)"} },
@@ -32,6 +38,11 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	m := ok
+	m.ReplyTo, m.Brand = &message.Address{Name: "Ana Lima", Email: "ana@example.com"}, "sister"
+	if err := m.Validate(); err != nil {
+		t.Fatalf("reply-to: %v", err)
+	}
+	m = ok
 	m.To = message.Recipient{}
 	if err := m.Validate(); !errors.Is(err, message.ErrNoAddress) {
 		t.Fatalf("no address: %v", err)

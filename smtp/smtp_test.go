@@ -124,6 +124,35 @@ func TestSingleBodyAndMessageFrom(t *testing.T) {
 	}
 }
 
+// A reply goes to the message's Reply-To, its name encoded; a malformed one
+// is refused before any connection.
+func TestReplyTo(t *testing.T) {
+	srv := smtptest.Start(t, smtptest.Options{})
+	s := sender(t, srv, smtp.Config{})
+	ctx := context.Background()
+	m := smtp.Message{To: "support@shop.example", ReplyTo: &mail.Address{Name: "Zoë \"Z\" Lima", Address: "zoe@example.com"}, Subject: "Contact", Text: "Hello"}
+	if err := s.Send(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	got := srv.Wait(t, 1, 5*time.Second)[0]
+	reply, err := got.Header.AddressList("Reply-To")
+	if err != nil || len(reply) != 1 || reply[0].Name != `Zoë "Z" Lima` || reply[0].Address != "zoe@example.com" {
+		t.Fatalf("Reply-To %q: %v", got.Header.Get("Reply-To"), err)
+	}
+	if got.From != "billing@shop.example" {
+		t.Fatalf("envelope from %q", got.From)
+	}
+	for _, bad := range []*mail.Address{{Address: "not an address"}, {Address: "Zoë <zoe@example.com>"}, {Name: "a\r\nBcc: x@example.com", Address: "zoe@example.com"}} {
+		m.ReplyTo = bad
+		if err := s.Send(ctx, m); err == nil {
+			t.Fatalf("reply-to %+v was sent", bad)
+		}
+	}
+	if n := len(srv.Messages()); n != 1 {
+		t.Fatalf("%d messages arrived", n)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	ctx := context.Background()
 	t.Run("wrong password names no secret", func(t *testing.T) {
