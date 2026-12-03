@@ -74,6 +74,29 @@ func TestSendsTheLayout(t *testing.T) {
 	}
 }
 
+// A marketing message carries its one-click unsubscribe as the RFC 8058
+// headers and as a link in the footer, in HTML and text.
+func TestUnsubscribe(t *testing.T) {
+	srv := smtptest.Start(t, smtptest.Options{})
+	s := sender(t, srv)
+	url := "https://shop.example/api/inbox/unsubscribe/t0k.en?x=1&y=2"
+	m := message.Message{To: message.Recipient{Email: "ana@example.com"}, Category: "shop.offers", Title: "Spring sale",
+		Body: "Everything is half price.", Unsubscribe: url}
+	if err := s.Send(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	got := srv.Wait(t, 1, 5*time.Second)[0]
+	if got.Header.Get("List-Unsubscribe") != "<"+url+">" || got.Header.Get("List-Unsubscribe-Post") != "List-Unsubscribe=One-Click" {
+		t.Fatalf("headers %+v", got.Header)
+	}
+	if !strings.Contains(got.Text, "Unsubscribe: "+url) {
+		t.Fatalf("text lacks the unsubscribe link:\n%s", got.Text)
+	}
+	if !strings.Contains(got.HTML, `href="https://shop.example/api/inbox/unsubscribe/t0k.en?x=1&amp;y=2"`) || !strings.Contains(got.HTML, ">Unsubscribe<") {
+		t.Fatalf("html lacks the unsubscribe link:\n%s", got.HTML)
+	}
+}
+
 // A mailbox the server refuses for good is a refusal; a message without an
 // email address, or with a script link, is refused before any connection.
 func TestRefusals(t *testing.T) {

@@ -22,13 +22,16 @@ func TestValidate(t *testing.T) {
 		"reply header": func(m *message.Message) {
 			m.ReplyTo = &message.Address{Name: "a\r\nBcc: x@example.com", Email: "a@example.com"}
 		},
-		"reply list":    func(m *message.Message) { m.ReplyTo = &message.Address{Email: "a@example.com, b@example.com"} },
-		"reply name":    func(m *message.Message) { m.ReplyTo = &message.Address{Email: "Ana <a@example.com>"} },
-		"reply none":    func(m *message.Message) { m.ReplyTo = &message.Address{Name: "Ana"} },
-		"no address":    func(m *message.Message) { m.To = message.Recipient{UserID: "u1"} },
-		"relative link": func(m *message.Message) { m.Link = &message.Link{URL: "/reset"} },
-		"script link":   func(m *message.Message) { m.Link = &message.Link{URL: "javascript:alert(1)"} },
-		"keyless data":  func(m *message.Message) { m.Fields = []message.Field{{Value: "signup", Type: message.FieldData}} },
+		"reply list":         func(m *message.Message) { m.ReplyTo = &message.Address{Email: "a@example.com, b@example.com"} },
+		"reply name":         func(m *message.Message) { m.ReplyTo = &message.Address{Email: "Ana <a@example.com>"} },
+		"reply none":         func(m *message.Message) { m.ReplyTo = &message.Address{Name: "Ana"} },
+		"no address":         func(m *message.Message) { m.To = message.Recipient{UserID: "u1"} },
+		"relative link":      func(m *message.Message) { m.Link = &message.Link{URL: "/reset"} },
+		"script link":        func(m *message.Message) { m.Link = &message.Link{URL: "javascript:alert(1)"} },
+		"keyless data":       func(m *message.Message) { m.Fields = []message.Field{{Value: "signup", Type: message.FieldData}} },
+		"http unsubscribe":   func(m *message.Message) { m.Unsubscribe = "http://shop.example/u" },
+		"mailto unsubscribe": func(m *message.Message) { m.Unsubscribe = "mailto:u@shop.example" },
+		"two unsubscribes":   func(m *message.Message) { m.Unsubscribe = "https://shop.example/u>, <https://evil.example" },
 	}
 	for name, change := range bad {
 		m := ok
@@ -41,6 +44,11 @@ func TestValidate(t *testing.T) {
 	m.ReplyTo, m.Brand = &message.Address{Name: "Ana Lima", Email: "ana@example.com"}, "sister"
 	if err := m.Validate(); err != nil {
 		t.Fatalf("reply-to: %v", err)
+	}
+	m = ok
+	m.Unsubscribe = "https://shop.example/api/inbox/unsubscribe/t0k.en"
+	if err := m.Validate(); err != nil {
+		t.Fatalf("unsubscribe: %v", err)
 	}
 	m = ok
 	m.To = message.Recipient{}

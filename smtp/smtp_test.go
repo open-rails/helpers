@@ -153,6 +153,43 @@ func TestReplyTo(t *testing.T) {
 	}
 }
 
+// A marketing message carries its one-click unsubscribe (RFC 8058); a URL
+// that is not one https address is refused before any connection.
+func TestUnsubscribe(t *testing.T) {
+	srv := smtptest.Start(t, smtptest.Options{})
+	s := sender(t, srv, smtp.Config{})
+	ctx := context.Background()
+	url := "https://shop.example/api/inbox/unsubscribe/" + strings.Repeat("t", 80)
+	m := smtp.Message{To: "ana@example.com", Subject: "Offers", Text: "Hello", Unsubscribe: url}
+	if err := s.Send(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	got := srv.Wait(t, 1, 5*time.Second)[0]
+	if h := got.Header.Get("List-Unsubscribe"); h != "<"+url+">" {
+		t.Fatalf("List-Unsubscribe %q", h)
+	}
+	if h := got.Header.Get("List-Unsubscribe-Post"); h != "List-Unsubscribe=One-Click" {
+		t.Fatalf("List-Unsubscribe-Post %q", h)
+	}
+	for _, bad := range []string{"http://shop.example/u", "mailto:u@shop.example", "/unsubscribe", "https://shop.example/u>, <https://evil.example",
+		"https://shop.example/u\r\nBcc: x@example.com", "https://shop.example/a b"} {
+		m.Unsubscribe = bad
+		if err := s.Send(ctx, m); err == nil {
+			t.Fatalf("unsubscribe %q was sent", bad)
+		}
+	}
+	if n := len(srv.Messages()); n != 1 {
+		t.Fatalf("%d messages arrived", n)
+	}
+	m.Unsubscribe = ""
+	if err := s.Send(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if h := srv.Wait(t, 2, 5*time.Second)[1].Header; h.Get("List-Unsubscribe") != "" || h.Get("List-Unsubscribe-Post") != "" {
+		t.Fatalf("a transactional message carries an unsubscribe: %+v", h)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	ctx := context.Background()
 	t.Run("wrong password names no secret", func(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,9 @@ type Message struct {
 	Subject string
 	Text    string
 	HTML    string
+	// Unsubscribe, a marketing message's one-click unsubscribe, is one https
+	// URL sent as List-Unsubscribe with List-Unsubscribe-Post (RFC 8058).
+	Unsubscribe string
 }
 
 // Sender delivers Messages through one SMTP server.
@@ -175,6 +179,9 @@ func (s *Sender) Send(ctx context.Context, m Message) error {
 		if a, err := ParseMailbox(r.Address); err != nil || a.Address != r.Address {
 			return fmt.Errorf("smtp: reply-to %q must be one address", r.Address)
 		}
+	}
+	if m.Unsubscribe != "" && !oneClick(m.Unsubscribe) {
+		return fmt.Errorf("smtp: unsubscribe %q must be one https URL", m.Unsubscribe)
 	}
 	to, err := ParseMailbox(m.To)
 	if err != nil {
@@ -379,6 +386,10 @@ func compose(from, to *mail.Address, m Message, now time.Time) ([]byte, error) {
 		header("Reply-To", m.ReplyTo.String())
 	}
 	header("Subject", mime.QEncoding.Encode("utf-8", subject))
+	if m.Unsubscribe != "" {
+		header("List-Unsubscribe", "<"+m.Unsubscribe+">")
+		header("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")
+	}
 	header("Date", now.Format(time.RFC1123Z))
 	header("Message-ID", id)
 	header("MIME-Version", "1.0")
@@ -444,6 +455,14 @@ func messageID(from string) (string, error) {
 
 // fold breaks a header line longer than 78 characters at spaces (RFC 5322
 // §2.2.3); a run without spaces stays whole.
+// oneClick reports whether u can be a one-click unsubscribe (RFC 8058):
+// one absolute https URL, without the spaces, commas and angle brackets that
+// would end it in List-Unsubscribe.
+func oneClick(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && p.Scheme == "https" && p.Host != "" && !strings.ContainsAny(u, " \t\r\n<>,")
+}
+
 func fold(line string) string {
 	const limit = 78
 	if len(line) <= limit {
