@@ -7,6 +7,7 @@ Shared Go helpers in one module: `github.com/open-rails/helpers`. Requires Go 1.
 | `github.com/open-rails/helpers/api` | HTTP errors, responses, safe metadata and pagination | Standard library |
 | `github.com/open-rails/helpers/smtp` | Send email through any SMTP server (`smtptest`: an in-process server for end-to-end tests) | Standard library |
 | `github.com/open-rails/helpers/message` | One message contract for every library that tells a person something; direct senders `message/email` (SMTP) and `message/twilio` (SMS) | Standard library |
+| `github.com/open-rails/helpers/notify` | The in-app notice producer contract (`Publisher`); `notify/webhook` publishes over signed HTTP | pgx (`pgx.Tx`) and uuid |
 | `github.com/open-rails/helpers/vault` | Keep one HashiCorp Vault client logged in: token, AppRole or Kubernetes, renewal and re-login | Vault API client |
 | `github.com/open-rails/helpers/api/gin` | Gin writers, query binding and locale helpers | API helpers and Gin |
 | `github.com/open-rails/helpers/river` | Initialize River tables and compose one host-owned client | River and pgx |
@@ -15,21 +16,11 @@ Shared Go helpers in one module: `github.com/open-rails/helpers`. Requires Go 1.
 
 Import only the packages an application needs. The API core does not import Gin or River. Go builds the imported packages and their dependencies; all packages share this module's version and Go/toolchain requirements.
 
-## Account notifications
+## Notices
 
-The user notification inbox belongs to AuthKit. Its client creates a scoped
-`github.com/open-rails/authkit/notify.Publisher` with two methods: `Publish`
-creates or updates notifications, and `Withdraw` removes obsolete notifications.
-Both accept exact deterministic IDs, producer revisions and bounded batches.
-Pass this publisher to consuming libraries; AuthKit owns storage, delivery,
-authorization and the frontend inbox.
+A library that shows a user an in-app notice (a failed renewal, a reply) publishes it through the `notify.Publisher` its host wires: `Publish` shows or replaces a notice under the producer's own deterministic ID, `Withdraw` removes it. Each change carries the producer's `Sequence` for that notice, strictly increasing in commit order, so a late or retried change never undoes a newer one. A batch holds at most `MaxMutations` notices, each once; recipients are nonzero UUIDs (`CanonicalID`). An optional `pgx.Tx` joins a publisher on the inbox's own database; one over the network refuses it. An error wrapping `ErrInvalid` or `ErrConflict` is final; retry any other.
 
-The former `helpers/notify` and `helpers/notify/postgres` packages have moved
-into AuthKit without forwarding aliases. Update imports and the producer
-interface together. The existing database tables, migration identities and
-receipt data remain unchanged by the package move. Historical Helpers tags
-remain available for consumers that have not yet migrated. See
-[AuthKit's notification guide](https://github.com/open-rails/authkit/blob/master/docs/notifications.md).
+The inbox is User Intelligence's, which implements `Publisher` on its database. `notify/webhook.NewPublisher(webhook.Config{BaseURL, Producer, Secret})` publishes to a remote inbox's `POST {BaseURL}/notifications/{Producer}`, signed per Standard Webhooks (`Sign`, and `Verify` for the receiver); each call is one attempt, retried from the producer's own queue.
 
 ## API helpers
 
