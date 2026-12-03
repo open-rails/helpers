@@ -86,14 +86,15 @@ type Content struct {
 	HTML string
 }
 
-// Render lays m out: the title, the body's paragraphs, the fields (a code
-// shown large), the link as a button and as text, and the footer.
+// Render lays m out: the title, the body's paragraphs, the shown fields (a
+// code large), the link as a button and as text, and the footer.
 func Render(cfg Config, m message.Message) (Content, error) {
 	var text []string
 	text = append(text, m.Title)
 	paragraphs := paragraphsOf(m.Body)
 	text = append(text, paragraphs...)
-	for _, f := range m.Fields {
+	fields := m.Shown()
+	for _, f := range fields {
 		text = append(text, f.Label+": "+f.Value)
 	}
 	if m.Link != nil {
@@ -108,7 +109,7 @@ func Render(cfg Config, m message.Message) (Content, error) {
 	}
 	var html bytes.Buffer
 	err := layout.Execute(&html, view{Lang: lang, App: cfg.AppName, Logo: cfg.LogoURL, Footer: cfg.Footer,
-		Title: m.Title, Paragraphs: paragraphs, Fields: m.Fields, Link: m.Link, LinkLabel: label(m.Link)})
+		Title: m.Title, Paragraphs: paragraphs, Fields: fields, Link: m.Link, LinkLabel: label(m.Link)})
 	if err != nil {
 		return Content{}, fmt.Errorf("email: render: %w", err)
 	}

@@ -36,10 +36,11 @@ func TestSendsTheLayout(t *testing.T) {
 		Category: "authkit.verification",
 		Title:    "Your code <b>now</b>",
 		Body:     "Hello <script>alert(1)</script>\n\nSecond paragraph.",
-		Fields:   []message.Field{{Label: "Amount", Value: "12.50 USD"}, {Label: "Code", Value: "123456", Type: message.FieldCode}},
-		Link:     &message.Link{Label: "Verify", URL: "https://shop.example/verify#token=abc&x=1"},
-		Locale:   "pt-BR",
-		From:     &message.Address{Name: "Merchant", Email: "hi@merchant.example"},
+		Fields: []message.Field{{Label: "Amount", Value: "12.50 USD"}, {Key: "code", Label: "Code", Value: "123456", Type: message.FieldCode},
+			{Key: "purpose", Value: "data-not-shown", Type: message.FieldData}},
+		Link:   &message.Link{Label: "Verify", URL: "https://shop.example/verify#token=abc&x=1"},
+		Locale: "pt-BR",
+		From:   &message.Address{Name: "Merchant", Email: "hi@merchant.example"},
 	}
 	if err := s.Send(context.Background(), m); err != nil {
 		t.Fatal(err)
@@ -59,6 +60,9 @@ func TestSendsTheLayout(t *testing.T) {
 		if !strings.Contains(got.HTML, want) {
 			t.Fatalf("html lacks %q:\n%s", want, got.HTML)
 		}
+	}
+	if strings.Contains(got.Text+got.HTML, "data-not-shown") {
+		t.Fatal("a data field was shown")
 	}
 	if strings.Contains(got.HTML, "<script>") {
 		t.Fatal("html carries an unescaped script")

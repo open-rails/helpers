@@ -22,6 +22,7 @@ func TestValidate(t *testing.T) {
 		"no address":    func(m *message.Message) { m.To = message.Recipient{UserID: "u1"} },
 		"relative link": func(m *message.Message) { m.Link = &message.Link{URL: "/reset"} },
 		"script link":   func(m *message.Message) { m.Link = &message.Link{URL: "javascript:alert(1)"} },
+		"keyless data":  func(m *message.Message) { m.Fields = []message.Field{{Value: "signup", Type: message.FieldData}} },
 	}
 	for name, change := range bad {
 		m := ok
@@ -41,6 +42,10 @@ func TestCodeAndRefusal(t *testing.T) {
 	m := message.Message{Fields: []message.Field{{Label: "Amount", Value: "1"}, {Label: "Code", Value: "123456", Type: message.FieldCode}}}
 	if m.Code() != "123456" {
 		t.Fatalf("code %q", m.Code())
+	}
+	m.Fields = append(m.Fields, message.Field{Key: "purpose", Value: "signup", Type: message.FieldData}, message.Field{Key: "purpose", Value: "second"})
+	if m.Value("purpose") != "signup" || m.Value("none") != "" || len(m.Shown()) != 3 {
+		t.Fatalf("value %q, shown %+v", m.Value("purpose"), m.Shown())
 	}
 	err := fmt.Errorf("send: %w", message.Refuse("opted_out"))
 	var r *message.Refused

@@ -150,7 +150,8 @@ func TestHealth(t *testing.T) {
 }
 
 func TestText(t *testing.T) {
-	m := message.Message{Title: "Receipt", Fields: []message.Field{{Label: "Amount", Value: "12.50 USD"}}, Link: &message.Link{URL: "https://shop.example/r/1"}}
+	m := message.Message{Title: "Receipt", Fields: []message.Field{{Label: "Amount", Value: "12.50 USD"}, {Key: "order", Value: "o_1", Type: message.FieldData}},
+		Link: &message.Link{URL: "https://shop.example/r/1"}}
 	if got, want := twilio.Text(m, "shop.example"), "Receipt\nAmount: 12.50 USD\nhttps://shop.example/r/1"; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}

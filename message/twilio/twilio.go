@@ -148,14 +148,14 @@ func (s *Sender) Send(ctx context.Context, m message.Message) error {
 	return fmt.Errorf("twilio: messaging error: status %d", resp.StatusCode)
 }
 
-// Text is m as an SMS: the body (else the title), the fields, the link, and
-// "@domain #code" when m has a code and domain is set.
+// Text is m as an SMS: the body (else the title), the shown fields, the
+// link, and "@domain #code" when m has a code and domain is set.
 func Text(m message.Message, domain string) string {
 	lines := []string{strings.TrimSpace(m.Body)}
 	if lines[0] == "" {
 		lines[0] = strings.TrimSpace(m.Title)
 	}
-	for _, f := range m.Fields {
+	for _, f := range m.Shown() {
 		if f.Type == message.FieldCode && strings.Contains(lines[0], f.Value) {
 			continue
 		}

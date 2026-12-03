@@ -50,8 +50,11 @@ type Recipient struct {
 	Phone string
 }
 
-// Field is one labelled fact, such as an amount, a date or a code.
+// Field is one fact, such as an amount, a date or a code.
 type Field struct {
+	// Key is the fact's stable name, such as "new_address", for a host that
+	// renders the message itself; senders do not show it.
+	Key   string
 	Label string
 	Value string
 	Type  FieldType
@@ -66,6 +69,10 @@ const (
 	// FieldCode is a one-time code the person types in: shown prominently,
 	// and on SMS bound to the site's origin.
 	FieldCode FieldType = "code"
+	// FieldData is a fact for a host that renders the message itself, such
+	// as what a code is for: the direct senders do not show it. It needs a
+	// Key.
+	FieldData FieldType = "data"
 )
 
 // Link is the message's one action.
@@ -111,7 +118,8 @@ func IsRefused(err error) bool {
 var category = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 
 // Validate checks what every sender needs: a category, a title, an address,
-// single-line headers and an absolute http(s) link.
+// single-line headers, an absolute http(s) link and a key on every data
+// field.
 func (m Message) Validate() error {
 	if len(m.Category) > 128 || !category.MatchString(m.Category) {
 		return fmt.Errorf("message: category %q: lowercase dotted words", m.Category)
@@ -124,6 +132,11 @@ func (m Message) Validate() error {
 	}
 	if strings.TrimSpace(m.To.Email) == "" && strings.TrimSpace(m.To.Phone) == "" {
 		return ErrNoAddress
+	}
+	for _, f := range m.Fields {
+		if f.Type == FieldData && strings.TrimSpace(f.Key) == "" {
+			return errors.New("message: a data field needs a key")
+		}
 	}
 	if m.Link != nil {
 		u, err := url.Parse(m.Link.URL)
@@ -142,4 +155,25 @@ func (m Message) Code() string {
 		}
 	}
 	return ""
+}
+
+// Value is the value of the first field keyed key, empty for none.
+func (m Message) Value(key string) string {
+	for _, f := range m.Fields {
+		if f.Key == key {
+			return f.Value
+		}
+	}
+	return ""
+}
+
+// Shown is the fields a person sees: all but the data fields.
+func (m Message) Shown() []Field {
+	var out []Field
+	for _, f := range m.Fields {
+		if f.Type != FieldData {
+			out = append(out, f)
+		}
+	}
+	return out
 }
