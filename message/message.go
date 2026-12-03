@@ -44,6 +44,11 @@ type Message struct {
 	// Sensitive marks a secret: a code, or a sign-in or reset link. A sender
 	// sends it at once and never stores its content.
 	Sensitive bool
+	// Unsubscribe is a marketing message's one-click unsubscribe (RFC 8058):
+	// an https URL that unsubscribes the person when posted to. message/email
+	// sends it as List-Unsubscribe and List-Unsubscribe-Post and links it in
+	// the footer; SMS ignores it, since the provider handles STOP.
+	Unsubscribe string
 }
 
 // Recipient is a person and their addresses.
@@ -125,7 +130,7 @@ var category = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 
 // Validate checks what every sender needs: a category, a title, an address,
 // single-line headers, a reply-to that is one bare address, an absolute
-// http(s) link and a key on every data field.
+// http(s) link, an https unsubscribe and a key on every data field.
 func (m Message) Validate() error {
 	if len(m.Category) > 128 || !category.MatchString(m.Category) {
 		return fmt.Errorf("message: category %q: lowercase dotted words", m.Category)
@@ -148,6 +153,12 @@ func (m Message) Validate() error {
 	for _, f := range m.Fields {
 		if f.Type == FieldData && strings.TrimSpace(f.Key) == "" {
 			return errors.New("message: a data field needs a key")
+		}
+	}
+	if m.Unsubscribe != "" {
+		u, err := url.Parse(m.Unsubscribe)
+		if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(m.Unsubscribe, " \t\r\n<>,") {
+			return fmt.Errorf("message: unsubscribe %q must be one https URL", m.Unsubscribe)
 		}
 	}
 	if m.Link != nil {

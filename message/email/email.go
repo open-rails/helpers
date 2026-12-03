@@ -131,7 +131,7 @@ func (s *Sender) Send(ctx context.Context, m message.Message) error {
 	if err != nil {
 		return err
 	}
-	out := smtp.Message{To: m.To.Email, Subject: m.Title, Text: c.Text, HTML: c.HTML}
+	out := smtp.Message{To: m.To.Email, Subject: m.Title, Text: c.Text, HTML: c.HTML, Unsubscribe: m.Unsubscribe}
 	if m.From != nil {
 		out.From = &mail.Address{Name: m.From.Name, Address: m.From.Email}
 	}
@@ -157,7 +157,7 @@ type Content struct {
 
 // Render lays m out in its brand: the logo or name, the title, the body's
 // paragraphs, the shown fields (a code large), the link as a button and as
-// text, and the footer.
+// text, the footer and a marketing message's unsubscribe link.
 func Render(cfg Config, m message.Message) (Content, error) {
 	b, ok := cfg.Brands[m.Brand]
 	if !ok {
@@ -180,13 +180,16 @@ func Render(cfg Config, m message.Message) (Content, error) {
 	if b.Footer != "" {
 		text = append(text, "-- \n"+b.Footer)
 	}
+	if m.Unsubscribe != "" {
+		text = append(text, "Unsubscribe: "+m.Unsubscribe)
+	}
 	lang := m.Locale
 	if lang == "" {
 		lang = "en"
 	}
 	var html bytes.Buffer
 	err := layout.Execute(&html, view{Lang: lang, Brand: b.withDefaults(), Title: m.Title, Paragraphs: paragraphs,
-		Fields: fields, Link: m.Link, LinkLabel: label(m.Link)})
+		Fields: fields, Link: m.Link, LinkLabel: label(m.Link), Unsubscribe: m.Unsubscribe})
 	if err != nil {
 		return Content{}, fmt.Errorf("email: render: %w", err)
 	}
@@ -234,13 +237,14 @@ func paragraphsOf(body string) []string {
 }
 
 type view struct {
-	Lang       string
-	Brand      Brand
-	Title      string
-	Paragraphs []string
-	Fields     []message.Field
-	Link       *message.Link
-	LinkLabel  string
+	Lang        string
+	Brand       Brand
+	Title       string
+	Paragraphs  []string
+	Fields      []message.Field
+	Link        *message.Link
+	LinkLabel   string
+	Unsubscribe string
 }
 
 var layout = template.Must(template.New("email").Funcs(template.FuncMap{"code": func(t message.FieldType) bool { return t == message.FieldCode }}).Parse(`<!doctype html>
@@ -255,6 +259,6 @@ var layout = template.Must(template.New("email").Funcs(template.FuncMap{"code": 
 {{range $.Fields}}{{if code .Type}}<p dir="ltr" style="margin:28px 0;font-family:Consolas,Monaco,monospace;font-size:40px;line-height:52px;font-weight:600;letter-spacing:8px;word-break:break-all">{{.Value}}</p>{{else}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed"><tr><td style="width:38%;padding:12px 16px 12px 0;border-bottom:1px solid {{$c.Rule}};vertical-align:top;font-size:14px;line-height:24px;color:{{$c.Muted}}">{{.Label}}</td><td style="padding:12px 0;border-bottom:1px solid {{$c.Rule}};vertical-align:top;word-break:break-word">{{.Value}}</td></tr></table>{{end}}{{end}}
 {{with $.Link}}<p style="margin:28px 0 24px"><a href="{{.URL}}" style="display:inline-block;max-width:100%;padding:12px 22px;border-radius:4px;background:{{$c.Accent}};color:#ffffff;font-weight:600;text-align:center;text-decoration:none">{{$.LinkLabel}}</a></p>{{end}}
 </td></tr>
-<tr><td style="padding:20px 0 0;border-top:1px solid {{$c.Rule}};color:{{$c.Muted}};font-size:13px;line-height:22px">{{if .Footer}}<p style="margin:0 0 12px;white-space:pre-line">{{.Footer}}</p>{{end}}{{with $.Link}}<p style="margin:0;word-break:break-all"><a href="{{.URL}}" style="color:{{$c.Muted}};text-decoration:underline">{{.URL}}</a></p>{{end}}</td></tr>
+<tr><td style="padding:20px 0 0;border-top:1px solid {{$c.Rule}};color:{{$c.Muted}};font-size:13px;line-height:22px">{{if .Footer}}<p style="margin:0 0 12px;white-space:pre-line">{{.Footer}}</p>{{end}}{{with $.Link}}<p style="margin:0;word-break:break-all"><a href="{{.URL}}" style="color:{{$c.Muted}};text-decoration:underline">{{.URL}}</a></p>{{end}}{{with $.Unsubscribe}}<p style="margin:12px 0 0"><a href="{{.}}" style="color:{{$c.Muted}};text-decoration:underline">Unsubscribe</a></p>{{end}}</td></tr>
 </table></td></tr></table></body>{{end}}</html>
 `))
