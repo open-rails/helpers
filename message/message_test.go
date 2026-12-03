@@ -1,0 +1,53 @@
+package message_test
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/open-rails/helpers/message"
+)
+
+func TestValidate(t *testing.T) {
+	ok := message.Message{To: message.Recipient{Email: "a@example.com"}, Category: "authkit.password_reset", Title: "Reset"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]func(*message.Message){
+		"no category":   func(m *message.Message) { m.Category = "" },
+		"bad category":  func(m *message.Message) { m.Category = "Billing Receipt" },
+		"no title":      func(m *message.Message) { m.Title = " " },
+		"two lines":     func(m *message.Message) { m.Title = "a\r\nBcc: x@example.com" },
+		"from header":   func(m *message.Message) { m.From = &message.Address{Name: "a\nb", Email: "a@example.com"} },
+		"no address":    func(m *message.Message) { m.To = message.Recipient{UserID: "u1"} },
+		"relative link": func(m *message.Message) { m.Link = &message.Link{URL: "/reset"} },
+		"script link":   func(m *message.Message) { m.Link = &message.Link{URL: "javascript:alert(1)"} },
+	}
+	for name, change := range bad {
+		m := ok
+		change(&m)
+		if err := m.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	m := ok
+	m.To = message.Recipient{}
+	if err := m.Validate(); !errors.Is(err, message.ErrNoAddress) {
+		t.Fatalf("no address: %v", err)
+	}
+}
+
+func TestCodeAndRefusal(t *testing.T) {
+	m := message.Message{Fields: []message.Field{{Label: "Amount", Value: "1"}, {Label: "Code", Value: "123456", Type: message.FieldCode}}}
+	if m.Code() != "123456" {
+		t.Fatalf("code %q", m.Code())
+	}
+	err := fmt.Errorf("send: %w", message.Refuse("opted_out"))
+	var r *message.Refused
+	if !message.IsRefused(err) || !errors.As(err, &r) || r.Reason != "opted_out" {
+		t.Fatalf("refusal %v", err)
+	}
+	if message.IsRefused(errors.New("timeout")) {
+		t.Fatal("an ordinary error is a refusal")
+	}
+}

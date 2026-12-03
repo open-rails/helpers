@@ -6,6 +6,7 @@ Shared Go helpers in one module: `github.com/open-rails/helpers`. Requires Go 1.
 | --- | --- | --- |
 | `github.com/open-rails/helpers/api` | HTTP errors, responses, safe metadata and pagination | Standard library |
 | `github.com/open-rails/helpers/smtp` | Send email through any SMTP server (`smtptest`: an in-process server for end-to-end tests) | Standard library |
+| `github.com/open-rails/helpers/message` | One message contract for every library that tells a person something; direct senders `message/email` (SMTP) and `message/twilio` (SMS) | Standard library |
 | `github.com/open-rails/helpers/vault` | Keep one HashiCorp Vault client logged in: token, AppRole or Kubernetes, renewal and re-login | Vault API client |
 | `github.com/open-rails/helpers/api/gin` | Gin writers, query binding and locale helpers | API helpers and Gin |
 | `github.com/open-rails/helpers/river` | Initialize River tables and compose one host-owned client | River and pgx |
@@ -54,6 +55,14 @@ These packages are removed from helpers in v1.11.0; there are no forwarding alia
 `smtp.New(smtp.Config{Host, Port, Username, Password, From})` returns a `Sender`, so the email provider is configuration: SendGrid is `smtp.sendgrid.net:587` with username `apikey` and an API key with `mail.send` as the password; ZeptoMail, SES or a self-hosted server are another host. Port 465 is TLS from the first byte; any other port (0 is 587) upgrades with STARTTLS when offered, and must before credentials go to a host other than loopback. Authentication is PLAIN, else LOGIN. `From` is one RFC 5322 mailbox (`"Shop <support@shop.example>"`); a `Message` may carry its own. `Send(ctx, Message{To, Subject, Text, HTML})` opens one connection per message (safe for concurrent use), bounded by `ctx` and `Timeout` (30s), and writes a multipart/alternative message with `Date`, `Message-ID` and encoded headers; a refusal wraps the server's `*textproto.Error`. `CheckHealth` connects, negotiates TLS and authenticates without sending. No error carries the password. Applications name the settings `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_USERNAME`, `EMAIL_SMTP_PASSWORD` and `EMAIL_SMTP_FROM`.
 
 `smtptest.Start(t, smtptest.Options{...})` runs an SMTP server on 127.0.0.1 that captures and decodes what it receives (`Wait`, `Messages`), optionally requiring credentials, offering STARTTLS or speaking implicit TLS with a certificate `ClientTLS` trusts, refusing chosen recipients, and simulating an outage (`Outage`).
+
+## Messages
+
+A library that tells a person something (a sign-in code, a receipt) builds a `message.Message` and hands it to the `message.Sender` its host wires: the words and facts, never the layout or channel. `Message` has an optional stable `ID`, `To{UserID, Email, Phone}`, a dotted `Category` (`authkit.password_reset`), `Title`, plain-text `Body`, `Fields` (text, or a one-time `FieldCode`), an optional `Link{Label, URL}`, `Locale`, an optional `From` and `Sensitive` (a code or a sign-in or reset link: sent at once, never stored). `Sender` is `Send` and `CheckHealth`. A destination the provider refuses for good is `*message.Refused` (`message.IsRefused`, with a `Reason` such as `opted_out`); a message with no address the sender reaches is `message.ErrNoAddress`.
+
+- `email.New(email.Config{Transport: smtpSender, AppName, LogoURL, Footer})` renders one built-in layout (HTML, every value escaped, and plain text) and sends through `helpers/smtp`; a 5xx to `RCPT TO` is a refusal.
+- `twilio.New(twilio.Config{AccountSID, AuthToken, MessagingServiceSID, Domain})` texts the body (else the title), the fields and the link, ends a code with `@Domain #code` (WebOTP), and waits up to 12 seconds for Twilio's verdict; Twilio's codes for the number itself (21610 STOP, 21211, 21614, 21408, 21612, 30005, 30006, 30450, 30453) are refusals. `CheckHealth` checks the account, the Messaging Service and its senders (toll-free numbers need an approved verification) without sending.
+- A host that wants a record of what was sent wires User Intelligence's `outbox` instead, which sends through these.
 
 ## Vault
 
