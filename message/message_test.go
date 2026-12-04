@@ -1,6 +1,7 @@
 package message_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -25,7 +26,7 @@ func TestValidate(t *testing.T) {
 		"reply list":         func(m *message.Message) { m.ReplyTo = &message.Address{Email: "a@example.com, b@example.com"} },
 		"reply name":         func(m *message.Message) { m.ReplyTo = &message.Address{Email: "Ana <a@example.com>"} },
 		"reply none":         func(m *message.Message) { m.ReplyTo = &message.Address{Name: "Ana"} },
-		"no address":         func(m *message.Message) { m.To = message.Recipient{UserID: "u1"} },
+		"no address":         func(m *message.Message) { m.To = message.Recipient{UserID: "u1", Name: "Ana"} },
 		"relative link":      func(m *message.Message) { m.Link = &message.Link{URL: "/reset"} },
 		"script link":        func(m *message.Message) { m.Link = &message.Link{URL: "javascript:alert(1)"} },
 		"keyless data":       func(m *message.Message) { m.Fields = []message.Field{{Value: "signup", Type: message.FieldData}} },
@@ -73,5 +74,26 @@ func TestCodeAndRefusal(t *testing.T) {
 	}
 	if message.IsRefused(errors.New("timeout")) {
 		t.Fatal("an ordinary error is a refusal")
+	}
+}
+
+// A function is a host's directory: asked with the producer's scope, it
+// answers the people it holds and omits the rest.
+func TestContactsFunc(t *testing.T) {
+	var asked message.Scope
+	var contacts message.Contacts = message.ContactsFunc(func(_ context.Context, scope message.Scope, ids []string) (map[string]message.Recipient, error) {
+		asked = scope
+		out := map[string]message.Recipient{}
+		for _, id := range ids {
+			if id == "u1" {
+				out[id] = message.Recipient{UserID: id, Name: "Ana", Email: "ana@example.com", Phone: "+14155550100"}
+			}
+		}
+		return out, nil
+	})
+	scope := message.Scope{Tenant: "merchant-1", Issuer: "https://app.example"}
+	got, err := contacts.Recipients(t.Context(), scope, []string{"u1", "u2"})
+	if err != nil || asked != scope || len(got) != 1 || got["u1"].Email != "ana@example.com" || got["u1"].Name != "Ana" {
+		t.Fatalf("recipients %+v (asked %+v): %v", got, asked, err)
 	}
 }
