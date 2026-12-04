@@ -1,7 +1,8 @@
 // Package message is what a library hands its host to tell a person
 // something: the words and facts, never the layout or the channel. A Sender
 // delivers it: message/email and message/twilio directly, or a host's own
-// (User Intelligence's queue and record).
+// (User Intelligence's queue and record). Contacts is where a sender that
+// knows only a person's id reaches them.
 package message
 
 import (
@@ -56,9 +57,41 @@ type Recipient struct {
 	// UserID is the person's stable id at the producer, empty before they
 	// have an account.
 	UserID string
-	Email  string
+	// Name is how the person is addressed, such as in a greeting; empty for
+	// none. Senders do not show it.
+	Name  string
+	Email string
 	// Phone is an E.164 number.
 	Phone string
+}
+
+// Contacts is the host's directory as a sender reads it: where each person
+// is reached now. AuthKit's Client.Contacts is one; User Intelligence's
+// inbox and OpenRails' built-in notifier take one.
+type Contacts interface {
+	// Recipients returns the people among ids that scope's directory holds,
+	// keyed by id, each with the name and addresses it holds for them (empty
+	// where it holds none). One it does not hold is absent, not an error; an
+	// error says nothing about any id. Each answer is current: the caller
+	// keeps no copy.
+	Recipients(ctx context.Context, scope Scope, ids []string) (map[string]Recipient, error)
+}
+
+// Scope is whose people a lookup names, as the producer knows them. Tenant
+// is whose they are, such as a merchant's id. Issuer is the OpenID Connect
+// issuer whose subjects the ids are: "" is the host's own users, and only a
+// directory that keeps that issuer's users for Tenant holds any other's.
+type Scope struct {
+	Tenant string
+	Issuer string
+}
+
+// ContactsFunc is a function as Contacts.
+type ContactsFunc func(ctx context.Context, scope Scope, ids []string) (map[string]Recipient, error)
+
+// Recipients calls f.
+func (f ContactsFunc) Recipients(ctx context.Context, scope Scope, ids []string) (map[string]Recipient, error) {
+	return f(ctx, scope, ids)
 }
 
 // Field is one fact, such as an amount, a date or a code.
