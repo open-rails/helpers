@@ -14,6 +14,7 @@ Shared Go helpers in one module: `github.com/open-rails/helpers`. Requires Go 1.
 | `github.com/open-rails/helpers/deps` | Dependency supervision, Redis client, fallback switch, probe/status/metrics handlers | go-redis |
 | `github.com/open-rails/helpers/cache` | Batch-first in-memory read-through cache for library clients | otter |
 | `github.com/open-rails/helpers/ratelimit` | Sliding-window rate limiter, bounded memory / Redis / dependency-switched stores, policy catalog and Gin middleware | Gin, go-redis and deps |
+| `github.com/open-rails/helpers/apicontract` | AST-derived OpenAPI 3.1 and TypeScript contract generator, drift checker and runtime response validator for Gin hosts | `golang.org/x/tools` and `golang.org/x/mod` |
 
 Import only the packages an application needs. The API core does not import Gin or River. Go builds the imported packages and their dependencies; all packages share this module's version and Go/toolchain requirements.
 
@@ -123,6 +124,10 @@ The package wraps [otter v2](https://github.com/maypok86/otter) at a main-branch
 - `NewCatalog(policies...)` validates a policy set (`Name`, `Limit > 0`, `Window >= 1ms`, `FailOpen`/`FailClosed`, defaulting empty to `FailClosed`); `Merge` and `MergeOverrides` apply runtime overrides without mutating the base catalog. `NewLimiter(store, policies, opts...)` and `NewLimiterFromCatalog(store, catalog, opts...)` require a `"default"` fallback policy (`DefaultPolicyName`).
 - `NewMemoryStore(opts...)` is an in-process sliding-window store with bounded cardinality (`DefaultMemoryMaxEntries = 100_000`, `WithMemoryMaxEntries`) and periodic expired-key sweeps (`DefaultMemorySweepInterval = time.Minute`, `WithMemorySweepInterval`). `NewRedisStore(client, opts...)` implements the same sliding window over Redis/Garnet sorted sets with optimistic `WATCH`/`MULTI`/`EXEC`. `NewSwitchStore(dep, primary, fallbackOpts...)` gates `primary` on a `deps.Dependency` and falls back to a fresh per-process `MemoryStore` during outages.
 - `NewIdentityResolver(extractUserID)` derives `ip`, `user` and `composite` keys from Gin requests (decoupled from any auth library via `UserIDExtractor`). `Middleware`, `MiddlewareWithResolver` and `CheckInHandler` bound backend lookups (`DefaultBackendTimeout = 500ms`, `WithBackendTimeout`), write `X-RateLimit-*` and `Retry-After` headers (`SetHeaders`, `WriteHeaders`, `FormatRetryAfter`), log to `WithLogger` (`slog.Default()`), and abort with HTTP 429 (`LimitedResponse`, customizable via `WithOnLimited`).
+
+## API contract generator
+
+`apicontract.Generate(dir, apicontract.Config{...})` loads a host Go module's Gin route registration entrypoint and handler ASTs, derives every operation's path/query/body/response schemas, middleware security/rate-limit/permission metadata and upstream mounts, and emits deterministic OpenAPI 3.1 JSON (`Contract.OpenAPI`) and TypeScript types (`Contract.TypeScript`). `apicontract.Main(cfg)` / `apicontract.RunCLI(cfg, args, stderr)` provide the `-check` and `-dir` CLI workflow so each host keeps only its declarative `Config` spec (mounts, middleware hooks, route metadata and custom binders). `apicontract.Load` / `ParseDocument` load the emitted OpenAPI JSON for runtime test assertions via `Document.Match` and `Document.ValidateResponse`.
 
 ## Migration
 
