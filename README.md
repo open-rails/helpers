@@ -13,6 +13,7 @@ Shared Go helpers in one module: `github.com/open-rails/helpers`. Requires Go 1.
 | `github.com/open-rails/helpers/river` | Initialize River tables and compose one host-owned client | River and pgx |
 | `github.com/open-rails/helpers/deps` | Dependency supervision, Redis client, fallback switch, probe/status/metrics handlers | go-redis |
 | `github.com/open-rails/helpers/cache` | Batch-first in-memory read-through cache for library clients | otter |
+| `github.com/open-rails/helpers/ratelimit` | Sliding-window rate limiter, bounded memory / Redis / dependency-switched stores, policy catalog and Gin middleware | Gin, go-redis and deps |
 
 Import only the packages an application needs. The API core does not import Gin or River. Go builds the imported packages and their dependencies; all packages share this module's version and Go/toolchain requirements.
 
@@ -114,6 +115,14 @@ sup.CounterFunc("app_cache_events_total", "Cache events by cache name.", func() 
 ```
 
 The package wraps [otter v2](https://github.com/maypok86/otter) at a main-branch pseudo-version with the refresh-versus-invalidate and waiter-context fixes missing from v2.3.0; move to v2.4.0 once it is tagged.
+
+## Rate limiting
+
+`ratelimit` implements sliding-window rate limiting with no application-specific bucket names: hosts define their own `Policy` (`BucketSpec`) catalog and wire a `Store`.
+
+- `NewCatalog(policies...)` validates a policy set (`Name`, `Limit > 0`, `Window >= 1ms`, `FailOpen`/`FailClosed`, defaulting empty to `FailClosed`); `Merge` and `MergeOverrides` apply runtime overrides without mutating the base catalog. `NewLimiter(store, policies, opts...)` and `NewLimiterFromCatalog(store, catalog, opts...)` require a `"default"` fallback policy (`DefaultPolicyName`).
+- `NewMemoryStore(opts...)` is an in-process sliding-window store with bounded cardinality (`DefaultMemoryMaxEntries = 100_000`, `WithMemoryMaxEntries`) and periodic expired-key sweeps (`DefaultMemorySweepInterval = time.Minute`, `WithMemorySweepInterval`). `NewRedisStore(client, opts...)` implements the same sliding window over Redis/Garnet sorted sets with optimistic `WATCH`/`MULTI`/`EXEC`. `NewSwitchStore(dep, primary, fallbackOpts...)` gates `primary` on a `deps.Dependency` and falls back to a fresh per-process `MemoryStore` during outages.
+- `NewIdentityResolver(extractUserID)` derives `ip`, `user` and `composite` keys from Gin requests (decoupled from any auth library via `UserIDExtractor`). `Middleware`, `MiddlewareWithResolver` and `CheckInHandler` bound backend lookups (`DefaultBackendTimeout = 500ms`, `WithBackendTimeout`), write `X-RateLimit-*` and `Retry-After` headers (`SetHeaders`, `WriteHeaders`, `FormatRetryAfter`), log to `WithLogger` (`slog.Default()`), and abort with HTTP 429 (`LimitedResponse`, customizable via `WithOnLimited`).
 
 ## Migration
 
