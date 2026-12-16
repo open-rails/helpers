@@ -14,6 +14,7 @@ Shared Go helpers in one module: `github.com/open-rails/helpers`. Requires Go 1.
 | `github.com/open-rails/helpers/deps` | Dependency supervision, Redis client, fallback switch, probe/status/metrics handlers | go-redis |
 | `github.com/open-rails/helpers/cache` | Batch-first in-memory read-through cache for library clients | otter |
 | `github.com/open-rails/helpers/ratelimit` | Sliding-window rate limiter, bounded memory / Redis / dependency-switched stores, policy catalog and Gin middleware | Gin, go-redis and deps |
+| `github.com/open-rails/helpers/hostkit` | Startup-compiled HTTP host plumbing: trusted-proxy IP boundary, security headers, language resolver, precompressed static FS, CORS/mirror redirect, sub-handler mounting, and typed API errors | API helpers and Gin |
 | `github.com/open-rails/helpers/apicontract` | AST-derived OpenAPI 3.1 and TypeScript contract generator, drift checker and runtime response validator for Gin hosts | `golang.org/x/tools` and `golang.org/x/mod` |
 
 Import only the packages an application needs. The API core does not import Gin or River. Go builds the imported packages and their dependencies; all packages share this module's version and Go/toolchain requirements.
@@ -124,6 +125,18 @@ The package wraps [otter v2](https://github.com/maypok86/otter) at a main-branch
 - `NewCatalog(policies...)` validates a policy set (`Name`, `Limit > 0`, `Window >= 1ms`, `FailOpen`/`FailClosed`, defaulting empty to `FailClosed`); `Merge` and `MergeOverrides` apply runtime overrides without mutating the base catalog. `NewLimiter(store, policies, opts...)` and `NewLimiterFromCatalog(store, catalog, opts...)` require a `"default"` fallback policy (`DefaultPolicyName`).
 - `NewMemoryStore(opts...)` is an in-process sliding-window store with bounded cardinality (`DefaultMemoryMaxEntries = 100_000`, `WithMemoryMaxEntries`) and periodic expired-key sweeps (`DefaultMemorySweepInterval = time.Minute`, `WithMemorySweepInterval`). `NewRedisStore(client, opts...)` implements the same sliding window over Redis/Garnet sorted sets with optimistic `WATCH`/`MULTI`/`EXEC`. `NewSwitchStore(dep, primary, fallbackOpts...)` gates `primary` on a `deps.Dependency` and falls back to a fresh per-process `MemoryStore` during outages.
 - `NewIdentityResolver(extractUserID)` derives `ip`, `user` and `composite` keys from Gin requests (decoupled from any auth library via `UserIDExtractor`). `Middleware`, `MiddlewareWithResolver` and `CheckInHandler` bound backend lookups (`DefaultBackendTimeout = 500ms`, `WithBackendTimeout`), write `X-RateLimit-*` and `Retry-After` headers (`SetHeaders`, `WriteHeaders`, `FormatRetryAfter`), log to `WithLogger` (`slog.Default()`), and abort with HTTP 429 (`LimitedResponse`, customizable via `WithOnLimited`).
+
+## Host HTTP kit
+
+`hostkit` provides startup-compiled HTTP plumbing for Go/Gin host applications embedding AuthKit, ContentKit, OpenRails, and User Intelligence:
+
+- **`TrustedProxy`**: `ParseTrustedProxies` accepts bare IPs or CIDRs once at startup and exposes `CIDRStrings()`, `IsTrusted`, and `Resolve(r)` (right-to-left `X-Forwarded-For` and `CF-Connecting-IP` strictly when the immediate peer is trusted). `Middleware()` / `GinMiddleware()` attach `(ClientIP, PeerTrusted)` to the request context and normalize `r.RemoteAddr` for downstream `net/http` engines; `VisitorCountryCode(r)` gates CDN country headers on `PeerTrusted`.
+- **`SecurityHeaders`**: `NewSecurityHeaders(cfg)` precomputes `Content-Security-Policy`, `Permissions-Policy`, HSTS, and segment-boundary sensitive-prefix matching once at startup (`Apply`, `Middleware`, `GinMiddleware`).
+- **`LanguageResolver`**: `NewLanguageResolver(cfg)` precomputes normalized supported languages and default fallback once at startup; resolves once per request (query → path prefix → cookie → `Accept-Language` → default) with zero per-request map allocations and stores the result on `r.Context()` (`Language`, `LanguageOrDefault`).
+- **`EmbedStaticFS`**: indexes an immutable `fs.FS` once at startup (hiding `.br`/`.gz` siblings of existing files, precomputing `Content-Type`, `Cache-Control`, and sizes) and serves files with single-pass `Accept-Encoding` negotiation and zero per-request `fs.Stat` calls.
+- **`CORSOriginValidator` & `NewMirrorHostRedirect`**: precompile O(1) lowercase origin/host sets at startup; `NewMirrorHostRedirect` excludes the canonical host and returns a nil-safe no-op when unconfigured.
+- **`MountSubHandler` / `MountStrippedSubHandler` / `SubHandler`**: wire optional embedded `http.Handler` subtrees with canonical 503 JSON unavailable responses when nil.
+- **Typed `APIError` & `WriteError`**: renders `*APIError` (with `Fields` and sanitized `Metadata`) and `*api.Error` into the canonical `{"error":{...}}` envelope via `errors.As`/`errors.Is` (plus optional `ErrorWriter` typed `MatchSentinel` matchers), scrubbing 500s without string-sniffing or response-buffering re-parses.
 
 ## API contract generator
 
