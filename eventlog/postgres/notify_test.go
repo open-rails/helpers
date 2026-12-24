@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -84,8 +85,13 @@ func TestMigrationSQLVersion2Notifies(t *testing.T) {
 	if err := Migrate(t.Context(), p, schema); err != nil {
 		t.Fatal("Migrate after MigrationSQL:", err)
 	}
-	if _, err := MigrationSQL(schema, 3); err == nil {
+	if _, err := MigrationSQL(schema, 4); err == nil {
 		t.Fatal("MigrationSQL accepted an unknown version")
+	}
+	// Migrate took the version 2 schema to version 3, the linear flush.
+	var linear bool
+	if err := p.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM `+pgx.Identifier{schema}.Sanitize()+`.eventlog_migrations WHERE version=3) AND prosrc LIKE '%helpers.eventlog_flushed_%' FROM pg_proc WHERE oid=($1||'.eventlog_flush')::regproc`, pgx.Identifier{schema}.Sanitize()).Scan(&linear); err != nil || !linear {
+		t.Fatalf("version 3 not applied: %v %v", linear, err)
 	}
 	s, err := New(p, Config{Schema: schema, Source: "product", Scope: "b"})
 	if err != nil {
@@ -95,5 +101,39 @@ func TestMigrationSQLVersion2Notifies(t *testing.T) {
 	appendCommit(t, s, p, fact("one", "kind"))
 	if payload, ok := heard(t, conn, 5*time.Second); !ok || payload != "product b" {
 		t.Fatalf("heard %q (%v), want %q", payload, ok, "product b")
+	}
+}
+
+// One transaction appending to two streams tells each stream's listeners once.
+func TestCommitNotifiesEachStream(t *testing.T) {
+	s, p := database(t)
+	b, err := New(p, Config{Schema: s.config.Schema, Source: "product", Scope: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := listen(t, p, s.config.Schema)
+	tx, err := p.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	for i, store := range []*Store{b, s, b, s} {
+		if err = store.AppendTx(t.Context(), tx, fact(fmt.Sprint(i), "kind")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for {
+		payload, ok := heard(t, conn, time.Second)
+		if !ok {
+			break
+		}
+		got = append(got, payload)
+	}
+	if strings.Join(got, ",") != "product a,product b" {
+		t.Fatalf("heard %q, want each stream once in order", got)
 	}
 }
