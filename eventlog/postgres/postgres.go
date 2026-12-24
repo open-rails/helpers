@@ -24,8 +24,12 @@ var schemaSQL string
 //go:embed schema_v2.sql
 var schemaV2SQL string
 
-// versions are the schema's migrations, in order: v1 the tables and flush, v2 the flush's NOTIFY.
-var versions = []*string{&schemaSQL, &schemaV2SQL}
+//go:embed schema_v3.sql
+var schemaV3SQL string
+
+// versions are the schema's migrations, in order: v1 the tables and flush, v2 the flush's NOTIFY,
+// v3 the flush in time linear in the transaction's events.
+var versions = []*string{&schemaSQL, &schemaV2SQL, &schemaV3SQL}
 
 // NotifyChannel is where a schema's log says, at commit, that a stream moved: the payload
 // is "<source> <scope>". A consumer LISTENs and reads its stream when it hears it, instead
@@ -238,7 +242,7 @@ func NewID() string { return rand.Text() }
 // Products may add their own FK/cascade constraints after this segment. This
 // lets a single product migration install the engine, copy retained history and
 // switch its SQL capture atomically. Version 1 installs the engine; version 2, applied
-// after it, makes its flush notify NotifyChannel.
+// after it, makes its flush notify NotifyChannel; version 3 makes the flush linear.
 func MigrationSQL(schema string, version int) (string, error) {
 	if version < 1 || version > len(versions) {
 		return "", fmt.Errorf("eventlog: unknown schema version %d", version)
