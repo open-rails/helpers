@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/open-rails/helpers/eventlog"
 )
@@ -361,4 +362,98 @@ func TestIndependentStorageBoundarySurvivesPageAndPrune(t *testing.T) {
 		t.Fatalf("prune %d %v", n, err)
 	}
 	page(t, s, eventlog.Query{After: last.NextCursor})
+}
+
+// bulkFlush queues n facts alternating between scopes a and b in one transaction and
+// returns the pending rows the flush read: rows returned by its sequential scans plus
+// entries returned by its index scans, dead or alive, from the transaction's own statistics. It is deterministic, unlike wall time.
+func bulkFlush(t *testing.T, s *Store, p *pgxpool.Pool, prefix string, n int) int64 {
+	t.Helper()
+	tx, err := p.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	_, err = tx.Exec(t.Context(), `INSERT INTO `+s.schema+`.eventlog_pending(source,scope,id,event_source,event_type,version,occurred_at,data) SELECT $1,CASE WHEN i%2=0 THEN 'a' ELSE 'b' END,$2||lpad(i::text,8,'0'),'bulk','x',1,now(),'{}' FROM generate_series(1,$3::int) i`, s.config.Source, prefix, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() int64 {
+		var rows int64
+		if err := tx.QueryRow(t.Context(), `SELECT sum(pg_stat_get_xact_tuples_returned(r))::bigint FROM (SELECT ($1||'.eventlog_pending')::regclass::oid AS r UNION ALL SELECT indexrelid FROM pg_index WHERE indrelid=($1||'.eventlog_pending')::regclass) rels`, s.schema).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := read()
+	// Fires the deferred flush now, inside the transaction, so its statistics are readable.
+	if _, err = tx.Exec(t.Context(), `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	visited := read() - before
+	if err = tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return visited
+}
+
+func TestLargeTransactionFlushesInLinearWork(t *testing.T) {
+	s, p := database(t)
+	small := bulkFlush(t, s, p, "t1-", 1000)
+	large := bulkFlush(t, s, p, "t2-", 4000)
+	// Four times the events: linear work reads about four times the rows, quadratic sixteen.
+	if large > 8*small {
+		t.Fatalf("flush read %d pending rows for 1000 events and %d for 4000", small, large)
+	}
+	t.Logf("flush read %d pending rows for 1000 events and %d for 4000", small, large)
+	bulkFlush(t, s, p, "t3-", 5000)
+	// Each stream's positions run 1..count in queue order, its head is the last fact,
+	// its recorded_at the last fact's, and recorded_at never goes back.
+	var streams int
+	var ok bool
+	err := p.QueryRow(t.Context(), `WITH e AS (SELECT scope,position,id,recorded_at,
+	  row_number() OVER (PARTITION BY scope ORDER BY position) AS n,
+	  row_number() OVER (PARTITION BY scope ORDER BY id) AS queued,
+	  lag(recorded_at) OVER (PARTITION BY scope ORDER BY position) AS prev
+	  FROM `+s.schema+`.eventlog_events WHERE source=$1)
+	 SELECT count(*),bool_and(st.position=c.n AND st.head_id=c.head AND st.recorded_at=c.last AND c.ok)
+	 FROM `+s.schema+`.eventlog_streams st JOIN (
+	  SELECT scope,count(*) AS n,(array_agg(id ORDER BY position DESC))[1] AS head,max(recorded_at) AS last,
+	   bool_and(position=n AND n=queued AND (prev IS NULL OR recorded_at>=prev)) AS ok FROM e GROUP BY scope
+	 ) c USING(scope) WHERE st.source=$1`, s.config.Source).Scan(&streams, &ok)
+	if err != nil || streams != 2 || !ok {
+		t.Fatalf("streams %d consistent %v: %v", streams, ok, err)
+	}
+	var events, pending int
+	err = p.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM `+s.schema+`.eventlog_events),(SELECT count(*) FROM `+s.schema+`.eventlog_pending)`).Scan(&events, &pending)
+	if err != nil || events != 10000 || pending != 0 {
+		t.Fatalf("events %d pending %d: %v", events, pending, err)
+	}
+}
+
+func TestDifferentFactUnderExistingIDIsUniqueViolation(t *testing.T) {
+	s, p := database(t)
+	appendCommit(t, s, p, fact("retained", "a"))
+	for name, events := range map[string][]eventlog.Event{
+		"retained":         {fact("new", "a"), fact("retained", "b")},
+		"same transaction": {fact("twice", "a"), fact("new", "a"), fact("twice", "b")},
+	} {
+		tx, err := p.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			if err = s.AppendTx(t.Context(), tx, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err = tx.Commit(t.Context())
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.Message != "event ID already records a different fact" {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if result := page(t, s, eventlog.Query{}); len(result.Events) != 1 {
+		t.Fatalf("a failed transaction appended: %#v", result.Events)
+	}
 }
