@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/open-rails/helpers/hostkit"
 )
 
 func init() {
@@ -96,6 +97,51 @@ func TestIdentityResolverKeyExtraction(t *testing.T) {
 	}
 	if got := resolver.IPKey(nil, "b"); got != "" {
 		t.Fatalf("IPKey(nil) = %q, want empty", got)
+	}
+}
+
+func TestIdentityResolverPrefersHostkitClientIPWithoutMutatingRemoteAddr(t *testing.T) {
+	tp, err := hostkit.ParseTrustedProxies(
+		[]string{"10.0.0.0/8"},
+		hostkit.WithCloudflareProxies([]string{"173.245.48.0/20"}),
+	)
+	if err != nil {
+		t.Fatalf("ParseTrustedProxies: %v", err)
+	}
+
+	resolver := NewIdentityResolver(nil)
+	r := gin.New()
+	if err := r.SetTrustedProxies([]string{}); err != nil {
+		t.Fatalf("SetTrustedProxies: %v", err)
+	}
+	r.Use(tp.GinMiddleware())
+
+	var gotResolverIP, gotKeyFunc, gotRemoteAddr string
+	r.GET("/probe", func(c *gin.Context) {
+		gotResolverIP = resolver.ClientIP(c)
+		gotKeyFunc = IPKeyFunc("probe")(c)
+		gotRemoteAddr = c.Request.RemoteAddr
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/probe", nil)
+	req.RemoteAddr = "10.0.0.5:443"
+	req.Header.Set("X-Forwarded-For", "8.8.8.8, 173.245.48.10")
+	req.Header.Set("CF-Connecting-IP", "198.51.100.77")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if gotResolverIP != "198.51.100.77" {
+		t.Fatalf("resolver.ClientIP = %q, want 198.51.100.77", gotResolverIP)
+	}
+	if gotKeyFunc != "probe:ip:198.51.100.77" {
+		t.Fatalf("IPKeyFunc = %q, want probe:ip:198.51.100.77", gotKeyFunc)
+	}
+	if gotRemoteAddr != "10.0.0.5:443" {
+		t.Fatalf("RemoteAddr = %q, want preserved socket peer 10.0.0.5:443", gotRemoteAddr)
 	}
 }
 
