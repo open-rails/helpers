@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/open-rails/helpers/hostkit"
 )
 
 // KeyFunc extracts a rate-limit key from a Gin request context.
@@ -44,10 +45,19 @@ func NewIdentityResolver(extractUserID UserIDExtractor) *IdentityResolver {
 	return &IdentityResolver{extractUserID: extractUserID}
 }
 
-// ClientIP returns the client IP address using Gin's trusted-proxy-aware logic.
+// ClientIP returns the canonical client IP from hostkit.TrustedProxy when
+// attached to the request context, falling back to Gin's trusted-proxy-aware
+// ClientIP.
 func (r *IdentityResolver) ClientIP(c *gin.Context) string {
-	if c == nil {
+	return clientIPFromContext(c)
+}
+
+func clientIPFromContext(c *gin.Context) string {
+	if c == nil || c.Request == nil {
 		return ""
+	}
+	if ip, ok := hostkit.ClientIP(c.Request.Context()); ok {
+		return ip.String()
 	}
 	return strings.TrimSpace(c.ClientIP())
 }
@@ -111,13 +121,14 @@ func (r *IdentityResolver) KeyFunc(bucket string, strategy IdentityStrategy) (Ke
 	}
 }
 
-// IPKeyFunc returns a KeyFunc that keys requests by prefix and Gin's ClientIP.
+// IPKeyFunc returns a KeyFunc that keys requests by prefix and client IP
+// (preferring hostkit.ClientIP on context, else Gin's ClientIP).
 func IPKeyFunc(prefix string) KeyFunc {
 	cleanPrefix := strings.TrimSpace(prefix)
 	return func(c *gin.Context) string {
 		if c == nil {
 			return ""
 		}
-		return fmt.Sprintf("%s:ip:%s", cleanPrefix, strings.TrimSpace(c.ClientIP()))
+		return fmt.Sprintf("%s:ip:%s", cleanPrefix, clientIPFromContext(c))
 	}
 }
